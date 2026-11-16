@@ -12,4 +12,4 @@ RUN chmod -R 777 /app
 
 RUN mkdir -p /tmp/www && echo "Bot is running!" > /tmp/www/index.html
 
-CMD ["sh", "-c", "python3 -m http.server 7860 --directory /tmp/www & python3 music_bot.py"]
+CMD ["sh", "-c", "python3 -m http.server 10000 --directory /tmp/www & python3 music_bot.py"]
