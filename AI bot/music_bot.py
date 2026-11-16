@@ -17,8 +17,8 @@ from telegram.request import HTTPXRequest
 import yt_dlp
 import imageio_ffmpeg
 
-# Shu yerga @BotFather bergan tokenni qo'shtirnoq ichiga yozing:
-TELEGRAM_TOKEN = "8942577910:AAGdH8nKorKmvMte6lk7EGez7oY7U2MGf4g"
+# Render Environment Variable yoki to'g'ridan-to'g'ri token:
+TELEGRAM_TOKEN = os.getenv("BOT_TOKEN", "8942577910:AAGdH8nKorKmvMte6lk7EGez7oY7U2MGf4g")
 
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 DOWNLOAD_DIR = "downloads"
@@ -27,23 +27,21 @@ os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 SEARCH_CACHE = {}
 URL_CACHE = {}
 
-# Tarmoq va DNS uzilishlariga qarshi umumiy yt-dlp sozlamalari
+# Tarmoq uzilishlariga va YouTube blokirovkasiga qarshi sozlamalar
 COMMON_YDL_OPTS = {
     "quiet": True,
     "no_warnings": True,
     "noplaylist": True,
     "geo_bypass": True,
     "nocheckcertificate": True,
-    "source_address": "0.0.0.0",  # IPv4 orqali barqaror ulanishga majburlash
-    "retries": 10,                # Aloqa uzilsa 10 martagacha qayta urinish
+    "source_address": "0.0.0.0",
+    "retries": 10,
     "fragment_retries": 10,
     "socket_timeout": 30,
-    "http_headers": {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/124.0.0.0 Safari/537.36"
-        )
+    "extractor_args": {
+        "youtube": {
+            "player_client": ["ios", "android", "tv", "mweb"],
+        }
     },
 }
 
@@ -345,7 +343,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def main():
     if not TELEGRAM_TOKEN or TELEGRAM_TOKEN == "BU_YERGA_TOKENINGIZNI_YOZING":
-        print("❌ XATOLIK: TELEGRAM_TOKEN kiritilmagan! Kodning 20-qatoriga tokeningizni yozing.")
+        print("❌ XATOLIK: TELEGRAM_TOKEN kiritilmagan!")
         return
 
     request = HTTPXRequest(
