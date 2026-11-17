@@ -6,6 +6,19 @@ import uuid
 import shutil
 import asyncio
 import subprocess
+
+# 1. yt-dlp ni import qilishdan OLDIN eng so'nggi versiyaga yangilash
+try:
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-U", "--pre", "yt-dlp"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=45,
+        check=False,
+    )
+except Exception:
+    pass
+
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     ApplicationBuilder,
@@ -29,6 +42,7 @@ os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 SEARCH_CACHE = {}
 URL_CACHE = {}
 
+# Qotib qolmasligi uchun tezkor sozlamalar (retries=2, timeout=15)
 COMMON_YDL_OPTS = {
     "quiet": True,
     "no_warnings": True,
@@ -36,12 +50,12 @@ COMMON_YDL_OPTS = {
     "geo_bypass": True,
     "nocheckcertificate": True,
     "source_address": "0.0.0.0",
-    "retries": 10,
-    "fragment_retries": 10,
-    "socket_timeout": 30,
+    "retries": 2,
+    "fragment_retries": 2,
+    "socket_timeout": 15,
     "extractor_args": {
         "youtube": {
-            "player_client": ["tv_embedded", "ios", "mweb", "android", "web"],
+            "player_client": ["android_vr", "tv", "web_embedded"],
         }
     },
 }
@@ -51,8 +65,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Salom! 🎧 Men universal <b>Musiqa va Video</b> yuklovchi botman.\n\n"
         "✨ <b>Imkoniyatlarim:</b>\n"
-        "1. Qo'shiq nomini yozing — YouTube'dan topib MP3 qilib beraman.\n"
-        "2. Instagram, TikTok, YouTube yoki Pinterest havolasini yuboring — videoni va MP3 audiosini yuklab beraman!",
+        "1. Qo'shiq nomini yozing — topib MP3/Audio qilib beraman.\n"
+        "2. Instagram, TikTok, YouTube yoki Pinterest havolasini yuboring — videoni va audiosini yuklab beraman!",
         parse_mode="HTML",
     )
 
@@ -64,10 +78,8 @@ def download_media_from_url(url: str, uid: str):
         "outtmpl": output_tmpl,
         "ffmpeg_location": FFMPEG_EXE,
         "format": (
-            "bestvideo[vcodec^=avc1][height<=720][filesize<42M]+bestaudio[ext=m4a]/"
-            "bestvideo[vcodec^=avc1][height<=720][filesize_approx<42M]+bestaudio[ext=m4a]/"
-            "best[vcodec^=avc1][height<=1080][ext=mp4]/"
-            "bestvideo[height<=720]+bestaudio/"
+            "best[vcodec^=avc1][height<=720][ext=mp4]/"
+            "bestvideo[vcodec^=avc1][height<=720][filesize<40M]+bestaudio[ext=m4a]/"
             "best[ext=mp4]/best"
         ),
         "merge_output_format": "mp4",
@@ -118,51 +130,76 @@ def search_youtube(query: str, limit: int = 10):
         return results
 
 
-def download_mp3_by_url(url: str, uid: str):
-    raw_tmpl = os.path.join(DOWNLOAD_DIR, f"raw_{uid}.%(ext)s")
-    mp3_file = os.path.join(DOWNLOAD_DIR, f"music_{uid}.mp3")
+def download_audio_fast(url: str, uid: str, fallback_query: str = ""):
+    raw_tmpl = os.path.join(DOWNLOAD_DIR, f"audio_{uid}.%(ext)s")
 
+    # m3u8 (sekin) oqimlarni chetlab o'tib, to'g'ridan-to'g'ri m4a/mp3 tortish
     ydl_opts = {
         **COMMON_YDL_OPTS,
-        "format": "bestaudio/best",
+        "format": "bestaudio[ext=m4a][protocol^=http]/bestaudio[ext=mp3][protocol^=http]/bestaudio[protocol^=http]/bestaudio/best",
         "outtmpl": raw_tmpl,
         "ffmpeg_location": FFMPEG_EXE,
     }
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        if "entries" in info and info["entries"]:
-            info = info["entries"][0]
-        title = info.get("title") or "Musiqa"
-        performer = info.get("uploader") or "Noma'lum"
-        duration = int(info.get("duration") or 0)
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            if "entries" in info and info["entries"]:
+                info = info["entries"][0]
+            title = info.get("title") or fallback_query or "Musiqa"
+            performer = info.get("uploader") or "Noma'lum"
+            duration = int(info.get("duration") or 0)
+    except Exception as yt_err:
+        # Agar YouTube Render IP'sini bloklasa, avtomatik SoundCloud'dan tortadi
+        if not fallback_query:
+            raise yt_err
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(f"scsearch1:{fallback_query}", download=True)
+            entries = info.get("entries", [])
+            if not entries:
+                raise yt_err
+            info = entries[0]
+            title = info.get("title") or fallback_query
+            performer = info.get("uploader") or "Noma'lum"
+            duration = int(info.get("duration") or 0)
 
-    downloaded_raw = None
+    downloaded_file = None
     for f in os.listdir(DOWNLOAD_DIR):
-        if f.startswith(f"raw_{uid}."):
-            downloaded_raw = os.path.join(DOWNLOAD_DIR, f)
+        if f.startswith(f"audio_{uid}."):
+            downloaded_file = os.path.join(DOWNLOAD_DIR, f)
             break
 
-    if not downloaded_raw or not os.path.exists(downloaded_raw):
-        raise Exception("Audio yuklanmadi.")
+    if not downloaded_file or not os.path.exists(downloaded_file):
+        raise Exception("Audio fayl yuklanmadi.")
 
+    # Agar fayl tayyor .m4a yoki .mp3 bo'lsa, FFmpeg bilan vaqt yo'qotmasdan darhol qaytaramiz
+    if downloaded_file.lower().endswith((".m4a", ".mp3")):
+        return downloaded_file, title, performer, duration
+
+    # Faqat boshqa format (.webm/.opus) bo'lsagina tezkor 128k MP3 ga o'tkazamiz
+    mp3_file = os.path.join(DOWNLOAD_DIR, f"music_{uid}.mp3")
     cmd = [
         FFMPEG_EXE,
         "-y",
-        "-i", downloaded_raw,
+        "-i", downloaded_file,
         "-vn",
         "-ar", "44100",
         "-ac", "2",
-        "-b:a", "192k",
+        "-b:a", "128k",
         mp3_file,
     ]
-    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    subprocess.run(
+        cmd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=60,
+        check=True,
+    )
 
-    if os.path.exists(downloaded_raw):
-        try:
-            os.remove(downloaded_raw)
-        except Exception:
-            pass
+    try:
+        os.remove(downloaded_file)
+    except Exception:
+        pass
 
     return mp3_file, title, performer, duration
 
@@ -185,8 +222,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         try:
             loop = asyncio.get_running_loop()
-            downloaded_file, title, duration, width, height = await loop.run_in_executor(
-                None, download_media_from_url, url, uid
+            downloaded_file, title, duration, width, height = await asyncio.wait_for(
+                loop.run_in_executor(None, download_media_from_url, url, uid),
+                timeout=90.0,
             )
 
             file_size_mb = os.path.getsize(downloaded_file) / (1024 * 1024)
@@ -226,6 +264,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     )
             await msg.delete()
 
+        except asyncio.TimeoutError:
+            await msg.edit_text("⚠️ Yuklash vaqti cho'zilib ketdi. Qaytadan urinib ko'ring.")
         except Exception as e:
             err_msg = html.escape(str(e)[:150])
             await msg.edit_text(
@@ -243,14 +283,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = await update.message.reply_text(f"🔍 «{html.escape(text)}» bo'yicha qidirilmoqda...")
     try:
         loop = asyncio.get_running_loop()
-        results = await loop.run_in_executor(None, search_youtube, text, 10)
+        results = await asyncio.wait_for(
+            loop.run_in_executor(None, search_youtube, text, 10),
+            timeout=30.0,
+        )
 
         if not results:
             await msg.edit_text("😔 Hech narsa topilmadi. Boshqa nom bilan qidirib ko'ring.")
             return
 
         SEARCH_CACHE[chat_id] = results
-        text_lines = ["🎧 <b>Qidiruv natijalari (MP3 uchun raqamni tanlang):</b>\n"]
+        text_lines = ["🎧 <b>Qidiruv natijalari (Yuklash uchun raqamni tanlang):</b>\n"]
         keyboard = []
         row = []
 
@@ -307,20 +350,21 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     status_msg = await query.message.reply_text(
-        f"⏳ <b>{html.escape(display_title[:45])}</b> MP3 formatga o'tkazilmoqda...",
+        f"⏳ <b>{html.escape(display_title[:45])}</b> yuklab olinmoqda...",
         parse_mode="HTML",
     )
 
-    mp3_file = None
+    audio_file = None
     try:
         loop = asyncio.get_running_loop()
-        mp3_file, title, performer, duration = await loop.run_in_executor(
-            None, download_mp3_by_url, target_url, uid
+        audio_file, title, performer, duration = await asyncio.wait_for(
+            loop.run_in_executor(None, download_audio_fast, target_url, uid, display_title),
+            timeout=90.0,
         )
 
         await status_msg.edit_text("📤 Audio Telegramga yuborilmoqda...")
 
-        with open(mp3_file, "rb") as audio:
+        with open(audio_file, "rb") as audio:
             await context.bot.send_audio(
                 chat_id=chat_id,
                 audio=audio,
@@ -331,13 +375,15 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode="HTML",
             )
         await status_msg.delete()
+    except asyncio.TimeoutError:
+        await status_msg.edit_text("⚠️ Serverda yuklash vaqti cho'zilib ketdi. Boshqa variantni tanlab ko'ring.")
     except Exception as e:
         err_msg = html.escape(str(e)[:150])
         await status_msg.edit_text(f"❌ Audio yuklashda xatolik: {err_msg}")
     finally:
-        if mp3_file and os.path.exists(mp3_file):
+        if audio_file and os.path.exists(audio_file):
             try:
-                os.remove(mp3_file)
+                os.remove(audio_file)
             except Exception:
                 pass
 
@@ -346,17 +392,6 @@ def main():
     if not TELEGRAM_TOKEN or TELEGRAM_TOKEN == "BU_YERGA_TOKENINGIZNI_YOZING":
         print("❌ XATOLIK: TELEGRAM_TOKEN kiritilmagan!")
         return
-
-    # Bot ishga tushishidan oldin yt-dlp ni eng so'nggi versiyaga yangilab oladi
-    try:
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-U", "--pre", "yt-dlp"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    except Exception:
-        pass
 
     request = HTTPXRequest(
         connect_timeout=30.0,
