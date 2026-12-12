@@ -1,0 +1,15 @@
+.env
+**/.env
+downloads/
+**/downloads/
+__pycache__/
+*.pyc
+*.pyo
+*.dist-info/
+.venv/
+venv/
+tempCodeRunnerFile.py
+cookies.txt
+**/cookies.txt
+.vscode/
+.idea/

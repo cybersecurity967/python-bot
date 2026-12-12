@@ -1,0 +1,15 @@
+services:
+  music-bot:
+    build: .
+    container_name: music_bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    # Agar YouTube "Sign in to confirm you're not a bot" desa, cookies.txt faylini yaratib pastdagi 2 qatorni oching:
+    # volumes:
+    #   - ./cookies.txt:/app/cookies.txt:ro
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

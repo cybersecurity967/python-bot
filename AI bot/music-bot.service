@@ -1,0 +1,18 @@
+[Unit]
+Description=Telegram Music & Video Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory="/opt/music-bot/AI bot"
+EnvironmentFile="/opt/music-bot/AI bot/.env"
+ExecStart="/opt/music-bot/venv/bin/python" "/opt/music-bot/AI bot/music_bot.py"
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
